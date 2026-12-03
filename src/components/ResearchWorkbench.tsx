@@ -23,10 +23,12 @@ import {
   Code,
   Tag,
   Download,
-  ArrowRight
+  ArrowRight,
+  Lock
 } from 'lucide-react';
 import { Article, ArticleCategory, ResearchResult, QualityCheckReport, QualityProblem } from '../types';
 import { runDeterministicQualityAudit } from '../utils/qualityAuditor';
+import { useAuth } from '../contexts/AuthContext';
 
 interface ResearchWorkbenchProps {
   onArticleSubmitted: (newArticle: Article) => void;
@@ -41,6 +43,7 @@ export const ResearchWorkbench: React.FC<ResearchWorkbenchProps> = ({
   initialTopic = '',
   onOpenStudioWithTopic,
 }) => {
+  const { isAdmin, session, openLoginModal } = useAuth();
   // Main view mode: 'researcher' | 'auditor'
   const [activeMode, setActiveMode] = useState<'researcher' | 'auditor'>('researcher');
 
@@ -129,6 +132,7 @@ class EducationalBlockTable:
 - **JMLR 2022**: Fedus et al. *Switch Transformers: Scaling to Trillion Parameter Models.* https://jmlr.org/papers/v23/21-0998.html`);
 
   const [isAuditing, setIsAuditing] = useState(false);
+  const [auditAuthError, setAuditAuthError] = useState<string | null>(null);
   const [qualityReport, setQualityReport] = useState<QualityCheckReport | null>(null);
   const [activeReportTab, setActiveReportTab] = useState<'overview' | 'problems' | 'accuracy' | 'claims' | 'mathCode' | 'seo'>('overview');
   const [copiedItem, setCopiedItem] = useState<string | null>(null);
@@ -163,6 +167,12 @@ class EducationalBlockTable:
   // RUN AI RESEARCH
   // ==========================================
   const handleExecuteResearch = async () => {
+    if (!isAdmin || !session?.access_token) {
+      setResearchError('Administrator authentication is required to run live Gemini Google Search research. Please sign in to continue.');
+      openLoginModal();
+      return;
+    }
+
     if (!researchTopic || researchTopic.trim().length < 3) return;
     setIsResearching(true);
     setResearchError(null);
@@ -170,11 +180,22 @@ class EducationalBlockTable:
     try {
       const response = await fetch('/api/gemini/research', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
         body: JSON.stringify({ topic: researchTopic.trim() }),
       });
 
       const data = await response.json();
+
+      if (response.status === 401 || response.status === 403) {
+        openLoginModal();
+        setResearchError(
+          data?.message || data?.error || 'Administrator authentication required or session expired. Please sign in again.'
+        );
+        return;
+      }
 
       if (response.ok && data.success && data.data) {
         setResearchResult(data.data);
@@ -293,12 +314,31 @@ When evaluating ${researchTopic.trim()}, architectural trade-offs pivot on:
   // ==========================================
   const handleRunAudit = async () => {
     if (!auditTitle || !auditBody) return;
+    setAuditAuthError(null);
+
+    if (!isAdmin || !session?.access_token) {
+      openLoginModal();
+      setAuditAuthError(
+        'Administrator authentication is required for Live Gemini 3.8 Flash Audit. Showing deterministic local rules analysis below.'
+      );
+      const deterministicReport = runDeterministicQualityAudit(auditTitle, auditBody, auditExcerpt);
+      setQualityReport({
+        ...deterministicReport,
+        isLiveGemini: false,
+      });
+      setActiveReportTab('overview');
+      return;
+    }
+
     setIsAuditing(true);
 
     try {
       const response = await fetch('/api/gemini/quality-check', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
         body: JSON.stringify({
           title: auditTitle,
           excerpt: auditExcerpt,
@@ -308,7 +348,17 @@ When evaluating ${researchTopic.trim()}, architectural trade-offs pivot on:
 
       const data = await response.json();
 
-      if (response.ok && data.success && data.data) {
+      if (response.status === 401 || response.status === 403) {
+        openLoginModal();
+        setAuditAuthError(
+          data?.message || data?.error || 'Administrator session expired or unauthorized. Showing deterministic local rules analysis.'
+        );
+        const deterministicReport = runDeterministicQualityAudit(auditTitle, auditBody, auditExcerpt);
+        setQualityReport({
+          ...deterministicReport,
+          isLiveGemini: false,
+        });
+      } else if (response.ok && data.success && data.data) {
         setQualityReport({
           ...data.data,
           isLiveGemini: true,
@@ -525,6 +575,25 @@ ${qualityReport.improvementSuggestions.map((s) => `1. ${s}`).join('\n')}
           Governance Active
         </span>
       </div>
+
+      {/* Admin Authentication Prompt for Live Gemini Endpoints */}
+      {!isAdmin && (
+        <div className="mb-6 p-3.5 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950 dark:text-amber-100">
+          <div className="flex items-start sm:items-center gap-2.5">
+            <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+            <span>
+              <strong>Administrator Sign-In Required for Live Gemini AI:</strong> Grounded search research and live Gemini quality audits require an authenticated admin session. Local deterministic audits remain available.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={openLoginModal}
+            className="px-3.5 py-1.5 bg-slate-900 dark:bg-cyan-600 hover:bg-slate-800 dark:hover:bg-cyan-500 text-white text-xs font-semibold rounded-lg transition-colors shrink-0 self-start sm:self-auto"
+          >
+            Sign In as Admin
+          </button>
+        </div>
+      )}
 
       {/* Mode 1: AI Research Assistant */}
       {activeMode === 'researcher' && (
@@ -833,6 +902,25 @@ ${qualityReport.improvementSuggestions.map((s) => `1. ${s}`).join('\n')}
               </button>
             </div>
           </div>
+
+          {/* Auth Notice Banner for Quality Audit */}
+          {auditAuthError && (
+            <div className="p-4 rounded-xl border bg-amber-500/10 border-amber-500/30 text-amber-900 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm">
+              <div className="flex items-center gap-2">
+                <Lock className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>{auditAuthError}</span>
+              </div>
+              {!isAdmin && (
+                <button
+                  type="button"
+                  onClick={openLoginModal}
+                  className="px-3 py-1.5 bg-slate-900 dark:bg-cyan-600 hover:bg-slate-800 dark:hover:bg-cyan-500 text-white text-xs font-semibold rounded-lg transition-colors shrink-0 self-start sm:self-auto"
+                >
+                  Admin Sign In
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Submission Feedback Banner */}
           {submissionStatus.type && (

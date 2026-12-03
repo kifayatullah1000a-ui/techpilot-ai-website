@@ -34,8 +34,10 @@ import {
   getSupabaseConfig, 
   testSupabaseSaveAndRetrieve, 
   updateArticleInSupabase, 
-  deleteArticleFromSupabase 
+  deleteArticleFromSupabase,
+  getAuthToken
 } from '../lib/supabase';
+import { useAuth } from '../contexts/AuthContext';
 
 interface ApprovalPipelineProps {
   articles: Article[];
@@ -54,6 +56,7 @@ export const ApprovalPipeline: React.FC<ApprovalPipelineProps> = ({
   onEditArticle,
   onRefreshArticles,
 }) => {
+  const { isAdmin, session } = useAuth();
   const [activeFilter, setActiveFilter] = useState<'all' | ArticleStatus>('all');
   const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
   const [feedbackNotes, setFeedbackNotes] = useState('');
@@ -230,21 +233,41 @@ export const ApprovalPipeline: React.FC<ApprovalPipelineProps> = ({
     // First attempt client probe
     let result = await testSupabaseSaveAndRetrieve();
 
-    // If client wasn't configured, check if server has key configured
+    // If primary probe failed, verify valid admin session before calling server probe fallback
     if (!result.success) {
-      try {
-        const srvRes = await fetch('/api/supabase/test', { method: 'POST' });
-        const srvData = await srvRes.json();
-        if (srvData.success) {
-          result = {
-            success: true,
-            message: srvData.message,
-            latencyMs: srvData.latencyMs,
-            details: { ...srvData, source: 'server-verified' },
-          };
+      const token = session?.access_token || (await getAuthToken());
+
+      if (!isAdmin || !token) {
+        result = {
+          success: false,
+          message: 'Administrator authentication required: Please sign in as an authorized administrator before running the database probe.',
+        };
+      } else {
+        try {
+          const srvRes = await fetch('/api/supabase/test', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          });
+          const srvData = await srvRes.json();
+          if (srvRes.ok && srvData.success) {
+            result = {
+              success: true,
+              message: srvData.message,
+              latencyMs: srvData.latencyMs,
+              details: { ...srvData, source: 'server-verified' },
+            };
+          } else if (srvData?.message || srvData?.error) {
+            result = {
+              success: false,
+              message: srvData.message || srvData.error,
+              details: srvData,
+            };
+          }
+        } catch (e) {
+          console.warn('Server probe fallback exception', e);
         }
-      } catch (e) {
-        console.warn('Server probe fallback exception', e);
       }
     }
 

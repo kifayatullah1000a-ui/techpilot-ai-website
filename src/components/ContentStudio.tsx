@@ -20,11 +20,14 @@ import {
   Search,
   Eye,
   Edit3,
-  Database
+  Database,
+  Lock
 } from 'lucide-react';
 import { Article, ArticleCategory } from '../types';
 import { isSupabaseConfigured, saveArticleToSupabase, getSupabaseConfig } from '../lib/supabase';
 import { safeFetchJson } from '../utils/apiClient';
+import { useAuth } from '../contexts/AuthContext';
+import fallbackArticleImage from '../assets/images/blog_neural_agents_1793517435046.jpg';
 
 interface VerificationSource {
   sourceName: string;
@@ -41,6 +44,7 @@ export const ContentStudio: React.FC<ContentStudioProps> = ({
   onArticleCreated,
   initialTopic = '',
 }) => {
+  const { isAdmin, session, openLoginModal } = useAuth();
   const [isSavingDb, setIsSavingDb] = useState(false);
   const [saveStatusMsg, setSaveStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [template, setTemplate] = useState<'teardown' | 'benchmark' | 'executive' | 'guide'>('teardown');
@@ -99,6 +103,12 @@ export const ContentStudio: React.FC<ContentStudioProps> = ({
 
   // Main Generation Handler using Server-Side Gemini API
   const handleStartGeneration = async () => {
+    if (!isAdmin || !session?.access_token) {
+      setApiError('Administrator authentication is required to invoke live Gemini generation. Please sign in or use the local Sample Draft engine.');
+      openLoginModal();
+      return;
+    }
+
     if (!topic.trim()) {
       setApiError('Please enter a technology topic before generating.');
       return;
@@ -113,12 +123,14 @@ export const ContentStudio: React.FC<ContentStudioProps> = ({
       const response = await safeFetchJson<{
         success: boolean;
         message?: string;
+        error?: string;
         data?: any;
         model?: string;
       }>('/api/gemini/generate-article', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
         },
         body: JSON.stringify({
           topic: topic.trim(),
@@ -130,6 +142,15 @@ export const ContentStudio: React.FC<ContentStudioProps> = ({
           template,
         }),
       });
+
+      if (response.status === 401 || response.status === 403) {
+        openLoginModal();
+        throw new Error(
+          response.error ||
+          response.data?.message ||
+          'Administrator authentication required or session expired. Please sign in again.'
+        );
+      }
 
       if (!response.ok || !response.data?.success || !response.data?.data) {
         throw new Error(
@@ -299,7 +320,7 @@ class OptimizedKernelRouting(nn.Module):
       },
       publishedAt: 'Draft (Saved)',
       readTime: `${Math.max(1, Math.ceil(generatedContent.split(/\s+/).length / 220))} min read`,
-      featuredImage: '/src/assets/images/blog_neural_agents_1793517435046.jpg',
+      featuredImage: fallbackArticleImage,
       status: 'draft',
       isDemo: false,
       reviewNotes: `Saved directly as draft. Engine: ${isLiveGemini ? 'Google Gemini 3.8 Flash' : 'Template Engine'}. Archetype: ${template}. Tone: ${tone}. Target: ${audience}.`,
@@ -353,7 +374,7 @@ class OptimizedKernelRouting(nn.Module):
       },
       publishedAt: 'Pending Approval',
       readTime: `${Math.max(1, Math.ceil(generatedContent.split(/\s+/).length / 220))} min read`,
-      featuredImage: '/src/assets/images/blog_neural_agents_1793517435046.jpg',
+      featuredImage: fallbackArticleImage,
       status: 'pending_review',
       isDemo: false,
       reviewNotes: `Generated via ${isLiveGemini ? 'Google Gemini API (gemini-3.8-flash)' : 'Content Studio'} with ${tone} tone for ${audience}. Requires manual fact-checking of suggested verification sources before publishing.`,
@@ -595,6 +616,28 @@ class OptimizedKernelRouting(nn.Module):
               className="w-full px-3 py-2 text-xs sm:text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-hidden"
             />
           </div>
+
+          {/* Admin Login Prompt (when unauthenticated) */}
+          {!isAdmin && (
+            <div className="p-3 bg-cyan-50/80 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-800/70 rounded-xl text-xs text-cyan-950 dark:text-cyan-100 flex items-center justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <Lock className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold block">Administrator Sign-In Required</span>
+                  <span className="text-[11px] text-cyan-800 dark:text-cyan-300">
+                    Live Gemini generation requires an authenticated admin session.
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={openLoginModal}
+                className="px-3 py-1.5 bg-slate-900 dark:bg-cyan-600 hover:bg-slate-800 dark:hover:bg-cyan-500 text-white text-[11px] font-semibold rounded-lg transition-colors shrink-0"
+              >
+                Admin Sign In
+              </button>
+            </div>
+          )}
 
           {/* Error Banner */}
           {apiError && (

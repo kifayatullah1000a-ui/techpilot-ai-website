@@ -35,9 +35,17 @@ interface RateLimitRecord {
   lastRequestTime: number;
 }
 const rateLimitMap = new Map<string, RateLimitRecord>();
-const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute
+const MAX_REQUEST_WINDOW_MS = 60 * 1000;
+const RATE_LIMIT_WINDOW_MS = MAX_REQUEST_WINDOW_MS; // 1 minute
 const MAX_REQUESTS_PER_WINDOW = 6; // Max 6 generation requests per minute
 const MIN_COOLDOWN_MS = 5000; // Minimum 5s between requests
+
+// Validation Bounds (aligned with Cloudflare Worker src/worker/index.ts)
+const MAX_TOPIC_LENGTH = 300;
+const MAX_TITLE_LENGTH = 300;
+const MAX_EXCERPT_LENGTH = 1000;
+const MAX_KEYPOINTS_LENGTH = 2000;
+const MAX_CONTENT_LENGTH = 250_000;
 
 function checkRateLimit(clientIp: string): { allowed: boolean; message?: string; retryAfter?: number } {
   const now = Date.now();
@@ -106,6 +114,16 @@ app.get('/api/gemini/status', (_req, res) => {
 
 // API Research Assistant Route with Google Search Grounding
 app.post('/api/gemini/research', async (req, res) => {
+  // Enforce Administrator Authentication before rate limiting or Gemini execution
+  const auth = await verifyAdminToken(req);
+  if (!auth.authenticated || !auth.token) {
+    return res.status(auth.status).json({
+      success: false,
+      error: auth.status === 403 ? 'Forbidden' : auth.status === 500 ? 'ConfigurationError' : 'Unauthorized',
+      message: auth.error || 'Administrator authentication is required to run Gemini research.',
+    });
+  }
+
   const clientIp = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'client';
 
   const rateLimitCheck = checkRateLimit(clientIp);
@@ -114,6 +132,21 @@ app.post('/api/gemini/research', async (req, res) => {
       error: 'RateLimitExceeded',
       message: rateLimitCheck.message,
       retryAfter: rateLimitCheck.retryAfter,
+    });
+  }
+
+  const { topic } = req.body || {};
+  if (!topic || typeof topic !== 'string' || topic.trim().length < 3) {
+    return res.status(400).json({
+      error: 'InvalidInput',
+      message: 'Please provide a valid research topic with at least 3 characters.',
+    });
+  }
+
+  if (topic.trim().length > MAX_TOPIC_LENGTH) {
+    return res.status(400).json({
+      error: 'InvalidInput',
+      message: `Research topic exceeds the ${MAX_TOPIC_LENGTH} character limit.`,
     });
   }
 
@@ -131,14 +164,6 @@ app.post('/api/gemini/research', async (req, res) => {
       httpOptions: {
         headers: { 'User-Agent': 'aistudio-build' },
       },
-    });
-  }
-
-  const { topic } = req.body;
-  if (!topic || typeof topic !== 'string' || topic.trim().length < 3) {
-    return res.status(400).json({
-      error: 'InvalidInput',
-      message: 'Please provide a valid research topic with at least 3 characters.',
     });
   }
 
@@ -232,6 +257,16 @@ Rules:
 
 // API Quality and SEO Audit Route
 app.post('/api/gemini/quality-check', async (req, res) => {
+  // Enforce Administrator Authentication before rate limiting or Gemini execution
+  const auth = await verifyAdminToken(req);
+  if (!auth.authenticated || !auth.token) {
+    return res.status(auth.status).json({
+      success: false,
+      error: auth.status === 403 ? 'Forbidden' : auth.status === 500 ? 'ConfigurationError' : 'Unauthorized',
+      message: auth.error || 'Administrator authentication is required to run Gemini quality audits.',
+    });
+  }
+
   const clientIp = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'client';
 
   const rateLimitCheck = checkRateLimit(clientIp);
@@ -243,12 +278,48 @@ app.post('/api/gemini/quality-check', async (req, res) => {
     });
   }
 
-  const { title, content, excerpt } = req.body;
-  if (!title || typeof title !== 'string' || !content || typeof content !== 'string') {
+  const { title, content, excerpt } = req.body || {};
+  if (!title || typeof title !== 'string' || title.trim().length < 3) {
     return res.status(400).json({
       error: 'InvalidInput',
-      message: 'Article title and content are required for quality and SEO analysis.',
+      message: 'Article title (minimum 3 characters) and content are required for quality and SEO analysis.',
     });
+  }
+
+  if (title.trim().length > MAX_TITLE_LENGTH) {
+    return res.status(400).json({
+      error: 'InvalidInput',
+      message: `Article title exceeds the ${MAX_TITLE_LENGTH} character limit.`,
+    });
+  }
+
+  if (!content || typeof content !== 'string' || content.trim().length < 1) {
+    return res.status(400).json({
+      error: 'InvalidInput',
+      message: 'Article content is required for quality and SEO analysis.',
+    });
+  }
+
+  if (content.length > MAX_CONTENT_LENGTH) {
+    return res.status(400).json({
+      error: 'InvalidInput',
+      message: `Article content exceeds the ${MAX_CONTENT_LENGTH} character limit.`,
+    });
+  }
+
+  if (excerpt !== undefined && excerpt !== null) {
+    if (typeof excerpt !== 'string') {
+      return res.status(400).json({
+        error: 'InvalidInput',
+        message: 'Article excerpt must be a string.',
+      });
+    }
+    if (excerpt.length > MAX_EXCERPT_LENGTH) {
+      return res.status(400).json({
+        error: 'InvalidInput',
+        message: `Article excerpt exceeds the ${MAX_EXCERPT_LENGTH} character limit.`,
+      });
+    }
   }
 
   const currentKey = process.env.GEMINI_API_KEY;
@@ -463,6 +534,16 @@ Evaluate and return structured JSON matching the schema:
 
 // API Article Draft Generation Route
 app.post('/api/gemini/generate-article', async (req, res) => {
+  // Enforce Administrator Authentication before rate limiting or Gemini execution
+  const auth = await verifyAdminToken(req);
+  if (!auth.authenticated || !auth.token) {
+    return res.status(auth.status).json({
+      success: false,
+      error: auth.status === 403 ? 'Forbidden' : auth.status === 500 ? 'ConfigurationError' : 'Unauthorized',
+      message: auth.error || 'Administrator authentication is required to generate article drafts.',
+    });
+  }
+
   const clientIp = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'client';
 
   // 1. Rate Limit & Usage Guard
@@ -475,7 +556,39 @@ app.post('/api/gemini/generate-article', async (req, res) => {
     });
   }
 
-  // 2. Check API Key
+  // 2. Validate Inputs
+  const { topic, category, tone, audience, includeCode, keyPoints, template } = req.body || {};
+
+  if (!topic || typeof topic !== 'string' || topic.trim().length < 3) {
+    return res.status(400).json({
+      error: 'InvalidInput',
+      message: 'Please provide a descriptive technology topic with at least 3 characters.',
+    });
+  }
+
+  if (topic.trim().length > MAX_TOPIC_LENGTH) {
+    return res.status(400).json({
+      error: 'InvalidInput',
+      message: `Topic length exceeds ${MAX_TOPIC_LENGTH} characters limit.`,
+    });
+  }
+
+  if (keyPoints !== undefined && keyPoints !== null) {
+    if (typeof keyPoints !== 'string') {
+      return res.status(400).json({
+        error: 'InvalidInput',
+        message: 'Key points must be a string.',
+      });
+    }
+    if (keyPoints.length > MAX_KEYPOINTS_LENGTH) {
+      return res.status(400).json({
+        error: 'InvalidInput',
+        message: `Key points exceed the ${MAX_KEYPOINTS_LENGTH} character limit.`,
+      });
+    }
+  }
+
+  // 3. Check API Key
   const currentKey = process.env.GEMINI_API_KEY;
   if (!currentKey) {
     return res.status(503).json({
@@ -497,27 +610,10 @@ app.post('/api/gemini/generate-article', async (req, res) => {
     });
   }
 
-  // 3. Validate Inputs
-  const { topic, category, tone, audience, includeCode, keyPoints, template } = req.body;
-
-  if (!topic || typeof topic !== 'string' || topic.trim().length < 3) {
-    return res.status(400).json({
-      error: 'InvalidInput',
-      message: 'Please provide a descriptive technology topic with at least 3 characters.',
-    });
-  }
-
-  if (topic.length > 300) {
-    return res.status(400).json({
-      error: 'InvalidInput',
-      message: 'Topic length exceeds 300 characters limit.',
-    });
-  }
-
-  const cleanCategory = typeof category === 'string' ? category : 'Dev & Cloud Architecture';
-  const cleanTone = typeof tone === 'string' ? tone : 'Rigorous & Mathematical';
-  const cleanAudience = typeof audience === 'string' ? audience : 'Staff & Principal Engineers';
-  const cleanTemplate = typeof template === 'string' ? template : 'teardown';
+  const cleanCategory = typeof category === 'string' ? category.slice(0, 100) : 'Dev & Cloud Architecture';
+  const cleanTone = typeof tone === 'string' ? tone.slice(0, 100) : 'Rigorous & Mathematical';
+  const cleanAudience = typeof audience === 'string' ? audience.slice(0, 100) : 'Staff & Principal Engineers';
+  const cleanTemplate = typeof template === 'string' ? template.slice(0, 100) : 'teardown';
 
   // 4. Prompt Assembly
   const userPrompt = `Generate a comprehensive, peer-grade technical article draft for TechPilot AI on the following topic:

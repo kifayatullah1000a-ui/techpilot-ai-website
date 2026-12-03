@@ -1,6 +1,7 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { Article, ArticleCategory, ArticleStatus } from '../types';
 import { safeFetchJson } from '../utils/apiClient';
+import fallbackArticleImage from '../assets/images/blog_neural_agents_1793517435046.jpg';
 
 // Supabase configuration
 // Project URL provided for TechPilot AI: https://qusbrdwetykqhpmjxpcr.supabase.co
@@ -170,7 +171,7 @@ export function mapRowToArticle(row: any): Article {
     readTime: row.read_time || '5 min read',
     featuredImage:
       row.featured_image ||
-      '/src/assets/images/blog_neural_agents_1793517435046.jpg',
+      fallbackArticleImage,
     status: (row.status || 'draft') as ArticleStatus,
     reviewNotes: row.review_notes || '',
     seo: {
@@ -473,7 +474,7 @@ export async function testSupabaseSaveAndRetrieve(): Promise<{
     },
     publishedAt: 'Test Record',
     readTime: '1 min read',
-    featuredImage: '/src/assets/images/blog_neural_agents_1793517435046.jpg',
+    featuredImage: fallbackArticleImage,
     status: 'draft',
     seo: {
       title: 'Supabase Verification Probe',
