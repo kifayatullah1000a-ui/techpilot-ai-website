@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowRight, Sparkles, Terminal, BookOpen, Cpu, ShieldCheck } from 'lucide-react';
+import heroLabImage from '../assets/images/hero_techpilot_ai_1793517434398.jpg';
 
 interface HeroSectionProps {
   onOpenBlog: () => void;
@@ -65,7 +66,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           <div className="lg:col-span-5 relative">
             <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-xl bg-slate-100 dark:bg-slate-900">
               <img
-                src="/src/assets/images/hero_techpilot_ai_1793517434398.jpg"
+                src={heroLabImage}
                 alt="TechPilot AI Research Laboratory"
                 referrerPolicy="no-referrer"
                 className="w-full h-80 sm:h-96 object-cover"

@@ -2,6 +2,19 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { Article, ArticleCategory, ArticleStatus } from '../types';
 import { safeFetchJson } from '../utils/apiClient';
 import fallbackArticleImage from '../assets/images/blog_neural_agents_1793517435046.jpg';
+import quantumChipsImage from '../assets/images/blog_quantum_chips_1793517433536.jpg';
+import embodiedRoboticsImage from '../assets/images/blog_embodied_robotics_1793517434978.jpg';
+
+const BUNDLED_IMAGE_ASSETS: Record<string, string> = {
+  '/src/assets/images/blog_neural_agents_1793517435046.jpg': fallbackArticleImage,
+  '/src/assets/images/blog_quantum_chips_1793517433536.jpg': quantumChipsImage,
+  '/src/assets/images/blog_embodied_robotics_1793517434978.jpg': embodiedRoboticsImage,
+};
+
+function resolveBundledImagePath(imagePath?: string | null): string {
+  if (!imagePath) return fallbackArticleImage;
+  return BUNDLED_IMAGE_ASSETS[imagePath] || imagePath;
+}
 
 // Supabase configuration
 // Project URL provided for TechPilot AI: https://qusbrdwetykqhpmjxpcr.supabase.co
@@ -169,9 +182,7 @@ export function mapRowToArticle(row: any): Article {
           })
         : 'Pending Approval',
     readTime: row.read_time || '5 min read',
-    featuredImage:
-      row.featured_image ||
-      fallbackArticleImage,
+    featuredImage: resolveBundledImagePath(row.featured_image),
     status: (row.status || 'draft') as ArticleStatus,
     reviewNotes: row.review_notes || '',
     seo: {
